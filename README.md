@@ -1,195 +1,156 @@
-# Barath M
+# `barath@github:~$ whoami`
 
-Junior software developer at [olum.ai](https://olum.ai). I work across the React app, the API
-layer behind it, and now a Go service for olum.video. The work I care about is the work that
-matters under load and failure: idempotency, auth on the money path, and what is still on disk
-after a crash.
+```console
+Barath M
+I fix bugs in Node.js, ship olum.ai to production, and build a storage engine in Go.
 
-**Node.js contributor** · Go · TypeScript · PostgreSQL · Redis · storage engines
+$ ls ~/work
+production/    olum.ai   learn.olum.ai
+open-source/   Node.js   OmniVoice (k2-fsa)   Cal.com
+building/      kvgo, a key-value storage engine
+```
 
-[LinkedIn](https://linkedin.com/in/bharath-raj-7992a7248/) ·
-[LeetCode](https://leetcode.com/u/barathraj048/) ·
-barathraj048@gmail.com
+[LinkedIn](https://linkedin.com/in/bharath-raj-7992a7248/) · [LeetCode](https://leetcode.com/u/barathraj048/) · barathraj048@gmail.com
 
----
+## `~/work/production`
 
-### Node.js core
+### [olum.ai](https://olum.ai): AI search and SEO platform
 
-Three PRs landed (one on `main`, two on the v26.x release line) and one in review.
+```console
+$ cat shipped.txt
 
-**[nodejs/node#65952](https://github.com/nodejs/node/pull/65952)**: `http: don't destroy socket after request completes`.
-Merged into `main`. Reviewed by [@mcollina](https://github.com/mcollina) and [@jasnell](https://github.com/jasnell).
+SPEED       Main content shows up to 6.8 seconds sooner on a slow phone.
+            nginx was sending every file uncompressed. Found out why, fixed it.
 
-**The bug.** If you abort an HTTP request after its response has fully arrived, a process using a
-keep-alive agent crashes. One way to trigger it is to abort through `AbortSignal` from inside a
-`for await` loop over the response body. Here is the sequence:
+AI SEARCH   Made 31 public pages readable to AI crawlers such as GPTBot.
+            They don't run JavaScript, so they used to see an empty page.
 
-1. `ClientRequest.destroy()` called `socket.destroy(err)`, but the `'error'` event fires on a later tick.
-2. In that window, `responseKeepAlive()` had already removed the socket's error listener and
-   returned the socket to the agent's free pool.
-3. The error then landed on a pooled socket with no listener. That is an unhandled `'error'`, so the
-   process exited, even though both the request and the response had error handlers.
+ACCURACY    Rebuilt the AI competitor ranking. It now counts the businesses
+            an AI recommends, not every website it links to.
 
-**The fix.** `destroy()` now skips the socket destroy once the request has finished sending
-(`writableFinished`) and the response is complete (`res.complete`), because there is nothing left
-to abort. `keepAlive: false` requests already behaved this way, so the fix adds no new behaviour.
-It brings the keep-alive path in line with the non-keep-alive one.
+DATA        Gave each website its own settings and keywords, so one account
+            can run several sites. A Postgres lock keeps saves in order.
 
-**[nodejs/node#66672](https://github.com/nodejs/node/pull/66672)**: `[v26.x] http2: do not reset stream before END_STREAM is sent`.
-Landed in v26.x. Reviewed by [@mcollina](https://github.com/mcollina) and [@efekrskl](https://github.com/efekrskl).
+BILLING     Grew pricing from two plans to four, with usage limits for each
+            plan enforced across five backend services.
 
-On v26.x, when the connection's flow-control window ran out, an HTTP/2 server could close a
-finished stream with `RST_STREAM(NO_ERROR)` before its `END_STREAM` frame went out, so clients saw
-complete responses as cut off. `main` was already fixed by a larger change that was only partly
-backported. I reproduced it on v26.x and sent a smaller fix that waits for `END_STREAM` before
-resetting.
+PAYMENTS    A paid analysis now starts only after the payment is saved, so
+            it can't read the customer's old plan.
+```
 
-**[nodejs/node#66729](https://github.com/nodejs/node/pull/66729)**: `[v26.x] deps: V8: cherry-pick c21a93ec80d5`.
-Landed in v26.x.
+```console
+$ cat load-times.txt      # seconds until the main content shows
 
-A user reported a rare V8 crash (`Check failed: IsCompatibleCode`, about once in 25,000 runs).
-V8 had already fixed it upstream: the dispatch table entry lost its GC mark bit when the main
-thread overwrote it during concurrent marking. I backported the upstream commit to the v26.x line
-with `git am`, bumped the embedder version, and ran the full test suite.
+home, slow phone     before  ░░░░░░░░░░░░░░░░░░░░░░░░░░ 9.82 s
+                     after   ███████████ 4.12 s
 
-**[nodejs/node#67676](https://github.com/nodejs/node/pull/67676)**: `tls: stop emitting data after ReadStop()`.
-Open, in review.
+pricing, slow phone  before  ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ 12.65 s
+                     after   ████████████████ 5.83 s
 
-An HTTPS server drops the connection with `HPE_PAUSED` when a pipelined request arrives while a big
-response is still being sent. The server pauses the socket, but the C++ TLS layer kept handing
-already-received records to the paused HTTP parser. The fix holds those records until reading
-resumes. My first version passed the repro but hung on small requests and broke an existing test
-(`EALREADY` from starting the socket twice), so the final fix also changes the order inside
-`ReadStart()`. It comes with a regression test that fails without the fix. The bug only shows on
-Linux and macOS, so I built and tested Node under WSL. Maintainers are now discussing whether it
-counts as `semver-major`.
+home, desktop        before  ░░░░░░░ 2.76 s
+                     after   ███████ 2.46 s
 
----
+pricing, desktop     before  ░░░░░░░ 2.77 s
+                     after   ██████ 2.23 s
 
-### Now: olum.ai
+blog, desktop        before  ░░░░░ 1.85 s
+                     after   ████ 1.41 s
 
-Olum is an AI-SEO platform. It audits a site, then keeps tracking and improving how the site shows
-up in Google and in AI assistants like ChatGPT, and it generates the content and fixes that close
-the gaps. The team is small, so I work on the API contract, the schema and what the user sees.
+home page download: 2,043 KB -> 539 KB (74% smaller)
+```
 
-- **API surface.** About 70 endpoints in 12 service groups (auth/billing, analysis pipeline,
-  competitor and social intelligence, AI-visibility tracking). They sit behind a 60-page React app
-  of about 79k LOC.
-- **Fast reads while heavy work runs.** Crawl and LLM jobs run asynchronously and the client polls
-  for results. Interactive reads stay under about 500 ms p95, while analysis runs take minutes.
-- **Sender-constrained tokens on the payment path.** I proposed DPoP (RFC 9449) instead of plain
-  bearer auth. Our access token is already in an httpOnly cookie, so XSS can't read it, but XSS
-  can still call the API from the victim's page.
-  - **How it works.** A non-extractable P-256 key pair is kept in IndexedDB and signs a fresh proof
-    for every request. The backend checks the proof's thumbprint against `cnf.jkt` on the token.
-    A stolen token is useless anywhere else because JavaScript can never export the key.
-  - **The cost.** It needs a refresh-flow rewrite and a WebCrypto dependency, so I proposed
-    scoping it to payments rather than every route.
-- **olum.video backend, in Go (in progress).** The service combines a state machine, an
-  append-only quota ledger (reserve → commit / void) and caller-supplied idempotency keys, on
-  Postgres through `pgx`, with DPoP auth and Redis replay protection. The schema, auth and quota
-  ledger are in place. HTTP handlers are next.
+<sub>Measured on the live site in December 2026, first visit. The slow phone is simulated. Desktop runs varied, so those savings are approximate.</sub>
 
----
+### [learn.olum.ai](https://learn.olum.ai): a course platform I built as its only developer
 
-### Building: kvgo, a storage engine in Go
+```console
+$ cat about.txt
 
-kvgo will be an embeddable key-value store: a Bitcask engine first, then an LSM tree behind the
-same interface. I'm writing the design doc before the code, and every decision in it gives a
-reason and the alternatives I rejected.
+CONTENT     5 free courses, 22 video lessons, quizzes and certificates
+STACK       Go, PostgreSQL, Redis, React, Docker, AWS
+SIGN-IN     Its own OAuth 2.1 server. Refresh tokens change on every use,
+            so a stolen one is caught when it is used again.
+VIDEO       Signed links. If one expires mid-lesson, the player gets a new
+            one and carries on from the same second.
+RELEASES    Each merge that passes 200+ tests goes live by itself. If the new
+            version isn't healthy, the server returns to the last one.
+```
 
-**Status:** design doc, the Go interface and the first tests. The engine itself is not built yet.
+## `~/work/open-source`
 
-What the design commits to:
+### Node.js
 
-- **Record format.** Writes go to append-only segments. Each record carries a CRC-32C over its
-  header, lengths and payload, so a torn or bit-flipped record is detected and never returned as
-  data.
-- **Explicit durability contract.**
-  - `SyncAlways` (the default) fsyncs before acknowledging a write.
-  - `SyncBatch` group-commits every 10 ms. It survives `kill -9` but can lose the last interval on
-    a power cut.
-  - The trade-off is documented up front, not discovered in production.
-- **Recovery.** On open, the index is rebuilt from disk and the highest sequence number wins. The
-  torn tail of the active segment is cut back to the last good record. Any other damage is
-  reported with the file name and offset, never silently skipped.
-- **Crash test.** A harness will run `kill -9` mid-write in a loop and check, after every restart,
-  that the surviving writes are a prefix of the acknowledged ones.
-- **Compaction.** New segments are written as `.tmp`, fsynced, renamed, and then the directory is
-  fsynced. A crash at any step leaves either the old segments or the new ones, never a mix.
-- **Benchmarks.** Results will be published with the CPU, disk, OS, SyncMode and value sizes next
-  to them, including the numbers that aren't flattering.
-
-**Roadmap:** Bitcask (v0.1) → LSM with ordered scans → Raft → buffer pool. I'm reading DDIA
-(2nd edition) alongside.
-
----
-
-### How I work
-
-- **Reproduce before fixing.** I don't send a fix until I can make the bug happen on my own build.
-  For the TLS bug that meant building Node on Linux, because Windows never triggered it.
-- **A regression test has to fail without the fix.** I check that by reverting the fix, rebuilding
-  and running the test again.
-- **Run the whole related suite, not just the repro.** A passing repro once hid a hang and a broken
-  test in my own fix.
-- **Measured claims only.** A number goes in only if I measured it, and the setup goes next to it.
-- **Failure modes before features.** For each change I ask what happens on retry, on a duplicate
-  request, on a crash halfway through, and when two callers race.
-
----
-
-### Open source
-
-- **Node.js.** Three PRs landed, in the HTTP client, HTTP/2 and V8, and one TLS fix in review.
-  Details [above](#nodejs-core).
-- **n8n** *(230k+ active users).* Five PRs, none merged. Four were triaged as valid and assigned
-  to internal teams ([#28561](https://github.com/n8n-io/n8n/pull/28561),
-  [#29203](https://github.com/n8n-io/n8n/pull/29203),
-  [#29415](https://github.com/n8n-io/n8n/pull/29415),
-  [#30151](https://github.com/n8n-io/n8n/pull/30151)). They covered four bugs:
-  - `Date` serialisation in core `deepCopy`
-  - mixed dot/bracket notation in the secrets parser
-  - cross-platform path handling that broke Windows CI
-  - workflow layout coordinates dropped on save
-
-  Finding the bugs was the easy half. Landing a patch in a subsystem with an internal owner was the
-  hard half. My diffs were untested and too wide in scope. That lesson is why my Node.js PRs are
-  small, come with a test, and say exactly how they were verified.
-- **Cal.com** *(1M+ users).* One merged PR ([#27251](https://github.com/calcom/cal.com/pull/27251)),
-  a padding fix on `VerticalTabItem`.
-
----
-
-### Earlier projects
-
-| Project | Stack | Result |
+| Change | What was going wrong | Status |
 |---|---|---|
-| **In-memory trading engine**: order matching on an in-memory book | Node.js, Redis, WebSockets | Load test at 1,000 req/s with 500 virtual users: p95 21.9 ms, 0 errors |
-| **Distributed task pipeline**: Redis producer/consumer with per-task idempotency; Pub/Sub and WebSocket fan-out instead of HTTP polling | Node.js, Redis, Docker | Containerised |
-| **Care Ops**: healthcare ERP built in a 48-hour hackathon (top 10) | Node.js | 367 req/s at 100 virtual users, no timeouts |
+| [**http** #65952](https://github.com/nodejs/node/pull/65952) | Aborting a request that had already finished could crash the whole process on a keep-alive connection. | Released in 26.10 and 24.22 |
+| [**http2** #66672](https://github.com/nodejs/node/pull/66672) | The server could reset a stream before sending its end signal, so clients treated complete responses as incomplete. | Released in 26.14 |
+| [**V8** #66729](https://github.com/nodejs/node/pull/66729) | A rare crash during garbage collection. I backported V8's own fix to the 26.x line. | Released in 26.14 |
+| [**tls** #67676](https://github.com/nodejs/node/pull/67676) | HTTPS connections dropped when a second request arrived while a large response was still being sent. Fixed in C++. | In review |
 
----
+<details>
+<summary><b>The TLS bug: my first fix passed the test case and was still wrong</b></summary>
 
-### Problem solving
+<br>
 
-**LeetCode contest rating 1,797, top 8.4%** across 52 contests.
-361 problems solved (228 medium, 32 hard).
+When the server pauses a connection, Node's TLS layer stopped reading from the network but kept handing over data it had already received. That data reached a paused HTTP parser, which failed with `HPE_PAUSED`, and the server dropped the connection.
 
----
+My first fix held the data back while paused. It passed the original test case, but small requests hung: all their data had already arrived, so nothing came later to restart delivery. The final fix delivers the held data as soon as reading resumes. The regression test covers both sizes and fails without the fix.
 
-### Tech
+</details>
 
-**Languages:** Go · TypeScript · JavaScript · Python<br>
-**Backend:** Node.js · Go `net/http` · Express · WebSockets · Pub/Sub · REST API design<br>
-**Data:** PostgreSQL (`pgx`) · Redis · MongoDB<br>
-**Security:** DPoP (RFC 9449) · JWT · WebCrypto<br>
-**Frontend:** Next.js · React · Tailwind<br>
-**Infra:** Docker · Linux · Vercel
+### OmniVoice (k2-fsa)
 
----
+An open text-to-speech model with 18k+ stars, built with Python and PyTorch.
 
-### Background
+```console
+$ cat gpu-memory.txt      # fine-tuning on a 4 GB laptop GPU
 
-B.E. Electronics & Communication Engineering, P. A. College of Engineering and Technology
-(Anna University), 2022–2026. Student Chairperson of IETE, leading an 18-member team.
+peak GPU memory      before  ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ 5.10 GB
+                     after   ██████████ 1.49 GB
+
+71% less memory, and the final loss stayed within 0.001
+```
+
+| Change | What it does | Status |
+|---|---|---|
+| [**memory** #314](https://github.com/k2-fsa/OmniVoice/issues/314) | Two optional settings that let fine-tuning fit on a 4 GB GPU. The numbers above are from my own tests. | Proposed |
+| [**training** #313](https://github.com/k2-fsa/OmniVoice/pull/313) | Fixes a data loading crash that stopped fine-tuning from running on Windows. | In review |
+
+### Cal.com
+
+| Change | What it does | Status |
+|---|---|---|
+| [**ui** #27251](https://github.com/calcom/cal.com/pull/27251) | A small spacing fix in the vertical tabs. | Merged |
+
+## `~/work/building`
+
+### [kvgo](https://github.com/barathraj048/storageEngine): a key-value storage engine in Go
+
+Every write goes to the end of a log, and an in-memory index finds it again (the Bitcask design).
+
+```console
+$ cat crash-test.txt
+
+kill -9 while writing      50 times
+acknowledged writes        7,305
+lost after restart         0
+
+[x] append-only log with checksums
+[x] crash recovery: a half-written last record is cut off on open
+[x] race detector, fuzzing and 20 kill rounds on every push
+[ ] compaction
+[ ] ordered scans
+[ ] power-cut testing
+```
+
+### [Trading exchange](https://github.com/barathraj048/exchange-market-place-)
+
+An in-memory order matching engine behind a Redis queue, with live order books over WebSockets. Built with Node.js and TypeScript.
+
+```console
+$ cat load-test.txt
+
+requests    50,020
+rate        1,000 per second
+failed      0
+```
